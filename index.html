@@ -63,7 +63,7 @@ function esc(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt
 function id(){return Date.now()+Math.random()}
 function go(tab){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===tab));document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));window.scrollTo({top:0,behavior:'smooth'});render()}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>go(b.dataset.tab));document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
-function actionLink(c,kind){if(!c)return;let p=(c.phone||'').replace(/[^\d+]/g,'');if(!p){toast('Add a phone number to this contact first.');return}if(kind==='WhatsApp'&&p.startsWith('0')){toast('WhatsApp needs the country code, e.g. +233…');return}if(kind==='Call'){if(p)location.href='tel:'+p;else toast('Add a phone number to this contact first.')}if(kind==='SMS'){if(p)location.href='sms:'+p;else toast('Add a phone number first.')}if(kind==='WhatsApp'){let n=p.replace(/\D/g,'');if(n)window.open('https://wa.me/'+n,'_blank');else toast('Add a phone number first.')}db.activity.unshift({id:id(),name:c.name,action:kind,at:new Date().toISOString()});save()}
+function actionLink(c,kind){if(!c)return;let p=(c.phone||'').replace(/[^\d+]/g,'');if(!p){toast('Add a phone number to this contact first.');return}if(kind==='WhatsApp'&&p.startsWith('0')){toast('WhatsApp needs the country code, e.g. +233…');return}if(kind==='Call'){if(p)location.href='tel:'+p;else toast('Add a phone number to this contact first.')}if(kind==='SMS'){if(p)location.href='sms:'+p+(window.smsText?(/iPhone|iPad|Mac/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent(window.smsText):'');else toast('Add a phone number first.')}if(kind==='WhatsApp'){let n=p.replace(/\D/g,'');if(n)window.open('https://wa.me/'+n,'_blank');else toast('Add a phone number first.')}db.activity.unshift({id:id(),name:c.name,action:kind,at:new Date().toISOString()});save()}
 function draw(){db.draw=groups.map(g=>{let pool=db.contacts.filter(c=>c.group===g);return pool.length?pool[Math.floor(Math.random()*pool.length)]:null}).filter(Boolean);save();go('people');if(!db.draw.length)toast('Add some contacts first.')}
 function replaceDraw(cid){let old=db.draw.find(c=>String(c.id)===cid);if(!old)return;let pool=db.contacts.filter(c=>c.group===old.group&&String(c.id)!==cid);let replacement=pool.length?pool[Math.floor(Math.random()*pool.length)]:null;db.draw=db.draw.filter(c=>String(c.id)!==cid);if(replacement)db.draw.push(replacement);db.activity.unshift({id:id(),name:old.name,action:'Rejected selection',at:new Date().toISOString()});save()}
 function busyAt(date,time){if(db.settings.mode==='anytime')return false;let dt=new Date(date+'T'+time);let day=dt.toLocaleDateString('en-US',{weekday:'long'});let mins=dt.getHours()*60+dt.getMinutes();for(let c of db.classes){let days=c.days==='Every day'||c.days==='Every week'||c.days==='Weekdays'&&dt.getDay()>0&&dt.getDay()<6||c.days===day;let a=c.start.split(':').reduce((h,m)=>h*60+ +m),b=c.end.split(':').reduce((h,m)=>h*60+ +m);let prev=(dt.getDay()+6)%7,names=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];let prevDays=c.days==='Every day'||c.days==='Every week'||c.days==='Weekdays'&&prev>0&&prev<6||c.days===names[prev];if(a<b?(days&&mins>=a&&mins<b):((days&&mins>=a)||(prevDays&&mins<b)))return true}let qs=db.settings.quietStart.split(':').reduce((h,m)=>h*60+ +m),qe=db.settings.quietEnd.split(':').reduce((h,m)=>h*60+ +m);if(qs>qe?(mins>=qs||mins<qe):(mins>=qs&&mins<qe))return true;return false}
@@ -321,4 +321,39 @@ const base=render;render=()=>{base();decorate();nudge.classList.toggle('hidden',
 })();
 </script>
 <style>#nav{top:0;background:var(--bg)!important;backdrop-filter:none;box-shadow:0 0 0 1px var(--bg),0 8px 16px #0006}</style>
+<style>#smsBox{position:fixed;inset:0;z-index:9999;background:#000b;display:flex;align-items:flex-end;justify-content:center}#smsBox .card{width:100%;max-width:520px;max-height:90%;overflow:auto;margin:0;background:var(--bg)}#smsBox textarea{width:100%;box-sizing:border-box;min-height:90px}#smsBox .pick{display:flex;gap:6px;margin:6px 0}#smsBox .pick .btn:first-child{flex:1;text-align:left}</style>
+<script>
+(()=>{
+const DEF=['Hello {name}, just checking on you. How are you?','Hi {name}, are you free to talk today?','Good day {name}. Please call me when you can.','Hi {name}, this is a reminder about our meeting.','Hello {name}, I am busy now. I will contact you later.'];
+const phone=c=>(c&&c.phone||'').replace(/[^\d+]/g,'');
+const send=window.actionLink;let ready=false;
+function compose(c,go){
+ document.getElementById('smsBox')?.remove();
+ const box=document.createElement('div');box.id='smsBox';
+ box.innerHTML='<div class="card" role="dialog" aria-label="Write SMS"><h3></h3><p class="muted">Pick a message or type your own.</p><div class="list"></div><textarea maxlength="480" placeholder="Type your message"></textarea><div class="actions"><button class="btn primary" data-x="send">Send SMS</button><button class="btn" data-x="keep">Save message</button><button class="btn" data-x="no">Cancel</button></div></div>';
+ box.querySelector('h3').textContent='SMS to '+c.name;
+ const area=box.querySelector('textarea'),list=box.querySelector('.list');
+ const b=(t,f)=>{const e=document.createElement('button');e.type='button';e.className='btn';e.textContent=t;e.onclick=f;return e};
+ const draw=()=>{list.textContent='';const own=db.smsMsgs||[];
+  [...own,...DEF].forEach((m,i)=>{const row=document.createElement('div');row.className='pick';const t=m.split('{name}').join(c.name);
+   row.append(b(t,()=>{area.value=t}));
+   if(i<own.length)row.append(b('Delete',()=>{db.smsMsgs.splice(i,1);save();draw()}));
+   list.append(row)})};
+ draw();
+ box.onclick=e=>{const x=e.target.dataset.x,t=area.value.trim();
+  if(x==='no'){box.remove();return}
+  if((x==='send'||x==='keep')&&!t){toast('Pick or type a message first.');return}
+  if(x==='keep'){db.smsMsgs=[t.split(c.name||'\0').join('{name}'),...(db.smsMsgs||[])];save();draw();toast('Message saved');return}
+  if(x==='send'){box.remove();window.smsText=t;ready=true;try{go()}finally{ready=false;window.smsText=''}}};
+ document.body.append(box);
+}
+window.actionLink=(c,k)=>{if(k==='SMS'&&!ready&&phone(c))return compose(c,()=>send(c,k));send(c,k)};
+const reach=window.reach;
+window.reach=(c,btn,k)=>{if(k==='SMS'&&!ready){const who=c||findContact(btn.closest('.card').querySelector('.who').value);
+ if(phone(who)){compose(who,()=>btn.click());return false}}return reach(c,btn,k)};
+})();
+</script>
+<script>
+document.addEventListener('click',e=>{const b=e.target.closest('button,input[type=submit]');if(!b||b.type!=='submit'||!b.form)return;e.preventDefault();if(b.form.reportValidity())b.form.dispatchEvent(new Event('submit',{cancelable:true}))});
+</script>
 </body></html>
